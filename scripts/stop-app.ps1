@@ -3,6 +3,7 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $PidsDir = Join-Path $RepoRoot "pids"
 $BridgePidFile = Join-Path $PidsDir "market-bridge.pid"
+$BinancePidFile = Join-Path $PidsDir "binance-bridge.pid"
 $DevPidFile = Join-Path $PidsDir "vite-dev.pid"
 
 function Write-Step {
@@ -76,6 +77,7 @@ function Stop-ComposeIfPresent {
 }
 
 Stop-ProcessFromPidFile -Name "frontend dev server" -PidFile $DevPidFile
+Stop-ProcessFromPidFile -Name "binance bridge" -PidFile $BinancePidFile
 Stop-ProcessFromPidFile -Name "market bridge" -PidFile $BridgePidFile
 Stop-ComposeIfPresent
 

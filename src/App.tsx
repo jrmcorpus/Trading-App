@@ -9,6 +9,7 @@ import RiskCalculator from "./components/RiskCalculator";
 import TradingJournal from "./components/TradingJournal";
 import MarketAnalysis from "./components/MarketAnalysis";
 import PortfolioManager from "./components/PortfolioManager";
+import CryptoWorkspace from "./components/CryptoWorkspaceFull";
 import TradingAssistant from "./components/TradingAssistant";
 import { Trade } from "./types";
 import { ACCOUNT_CONFIG, THEME } from "./utils/constants";
@@ -29,6 +30,7 @@ type PageView =
   | "risk"
   | "market"
   | "portfolio"
+  | "crypto"
   | "assistant";
 
 const App: React.FC = () => {
@@ -203,6 +205,7 @@ const App: React.FC = () => {
     { id: "risk", label: "Risk Calc", icon: "⚡" },
     { id: "market", label: "Markets", icon: "🔍" },
     { id: "portfolio", label: "Portfolio", icon: "📊" },
+    { id: "crypto", label: "Crypto", icon: "C" },
   ];
 
   const totalPnL = trades
@@ -339,6 +342,8 @@ const App: React.FC = () => {
                   "Market insights and trading opportunities"}
                 {currentPage === "portfolio" &&
                   "Portfolio composition and margin monitoring"}
+                {currentPage === "crypto" &&
+                  "Binance crypto holdings, history, and read-only analysis"}
               </p>
               {mt4SyncStatus && (
                 <p className="text-xs text-emerald-300 mt-2">{mt4SyncStatus}</p>
@@ -416,6 +421,9 @@ const App: React.FC = () => {
 
           {currentPage === "portfolio" && (
             <PortfolioManager trades={trades} currentBalance={currentBalance} />
+          )}
+          {currentPage === "crypto" && (
+            <CryptoWorkspace />
           )}
         </div>
       </main>

@@ -35,6 +35,8 @@ export default defineConfig(() => {
   loadEnvFromFile(path.resolve(process.cwd(), ".env.local"));
   const bridgePort = Number(process.env.MT5_BRIDGE_PORT || 8787);
   const bridgeTarget = `http://localhost:${bridgePort}`;
+  const binancePort = Number(process.env.BINANCE_BRIDGE_PORT || 8788);
+  const binanceTarget = `http://localhost:${binancePort}`;
 
   return {
     plugins: [react()],
@@ -56,6 +58,10 @@ export default defineConfig(() => {
         },
         "/api/mt4": {
           target: bridgeTarget,
+          changeOrigin: true,
+        },
+        "/api/binance": {
+          target: binanceTarget,
           changeOrigin: true,
         },
       },

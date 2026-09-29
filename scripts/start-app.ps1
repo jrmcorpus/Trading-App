@@ -10,6 +10,7 @@ $PidsDir = Join-Path $RepoRoot "pids"
 $EnvLocal = Join-Path $RepoRoot ".env.local"
 $EnvExample = Join-Path $RepoRoot ".env.example"
 $BridgePidFile = Join-Path $PidsDir "market-bridge.pid"
+$BinancePidFile = Join-Path $PidsDir "binance-bridge.pid"
 $DevPidFile = Join-Path $PidsDir "vite-dev.pid"
 
 function Write-Step {
@@ -180,6 +181,16 @@ try {
     -StdErrFile (Join-Path $LogsDir "market-bridge.err.log") `
     -ReadyPattern "listening on http://localhost:8787"
 
+  $binancePid = Start-BackgroundProcess `
+    -Name "binance bridge" `
+    -Port 8788 `
+    -FilePath "node" `
+    -Arguments @("binance_bridge/server.mjs") `
+    -PidFile $BinancePidFile `
+    -StdOutFile (Join-Path $LogsDir "binance-bridge.out.log") `
+    -StdErrFile (Join-Path $LogsDir "binance-bridge.err.log") `
+    -ReadyPattern "listening on http://localhost:8788"
+
   $devPid = Start-BackgroundProcess `
     -Name "frontend dev server" `
     -Port 3000 `
@@ -199,6 +210,8 @@ try {
   Write-Host "Frontend: http://127.0.0.1:3000/"
   Write-Host "Bridge:   http://127.0.0.1:8787/health"
   Write-Host "Bridge PID: $bridgePid"
+  Write-Host "Binance:   http://127.0.0.1:8788/health"
+  Write-Host "Binance PID: $binancePid"
   Write-Host "Dev PID:    $devPid"
   Write-Host "Logs: $LogsDir"
   Write-Host ""
