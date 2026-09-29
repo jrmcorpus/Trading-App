@@ -160,11 +160,14 @@ const createBinanceClient = (env = process.env, fetchImpl = fetch) => {
         .map((symbol) => String(symbol).trim().toUpperCase())
         .filter(Boolean)
         .slice(0, 50);
-      const result = await request("/api/v3/ticker/24hr", {
-        params: normalizedSymbols.length ? { symbols: JSON.stringify(normalizedSymbols) } : {},
-      });
-      if (!result.ok) return result;
-      const rows = Array.isArray(result.data) ? result.data : [result.data];
+      const results = normalizedSymbols.length
+        ? await Promise.all(normalizedSymbols.map((symbol) => request("/api/v3/ticker/24hr", { params: { symbol } })))
+        : [await request("/api/v3/ticker/24hr")];
+      const failed = results.filter((result) => !result.ok);
+      const rows = results
+        .filter((result) => result.ok)
+        .flatMap((result) => Array.isArray(result.data) ? result.data : [result.data]);
+      if (!rows.length && failed.length) return failed[0];
       return {
         ok: true,
         tickers: rows.map((row) => ({
@@ -174,6 +177,7 @@ const createBinanceClient = (env = process.env, fetchImpl = fetch) => {
           quoteVolume: String(row.quoteVolume || "0"),
           closeTime: Number(row.closeTime || 0),
         })),
+        warnings: failed.map((result) => result.error).filter(Boolean),
       };
     },
 

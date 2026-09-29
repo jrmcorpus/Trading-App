@@ -70,3 +70,17 @@ test("never exposes live trading even if an environment flag is set", () => {
   assert.equal(client.getHealth().liveTradingAvailable, false);
 });
 
+test("keeps valid tickers when one requested asset is unsupported", async () => {
+  const client = createBinanceClient({}, async (url) => {
+    if (url.includes("BADUSDT")) {
+      return new Response(JSON.stringify({ code: -1121, msg: "Invalid symbol." }), { status: 400 });
+    }
+    return new Response(JSON.stringify({
+      symbol: "BTCUSDT", lastPrice: "65000", priceChangePercent: "1.2", quoteVolume: "1000", closeTime: 123,
+    }), { status: 200 });
+  });
+  const result = await client.getTicker(["BTCUSDT", "BADUSDT"]);
+  assert.equal(result.ok, true);
+  assert.equal(result.tickers.length, 1);
+  assert.equal(result.warnings.length, 1);
+});
