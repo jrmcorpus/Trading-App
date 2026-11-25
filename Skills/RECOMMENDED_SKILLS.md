@@ -63,9 +63,9 @@ Validation commands:
 
 - `npm.cmd run app:up`
 - `npm.cmd run app:down`
-- `Invoke-RestMethod http://localhost:3000/index.html`
-- `Invoke-RestMethod http://localhost:8787/health`
-- `Invoke-RestMethod http://localhost:8787/api/mt4/headless/status`
+- `Invoke-RestMethod http://127.0.0.1:3000/index.html`
+- `Invoke-RestMethod http://127.0.0.1:8787/health`
+- `Invoke-RestMethod http://127.0.0.1:8787/api/mt4/headless/status`
 
 ### 2. `mt4-bridge-diagnostics`
 

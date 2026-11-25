@@ -29,6 +29,28 @@ Use this skill to isolate whether a problem comes from MT4 export, bridge parsin
 - When diagnosing a UI issue, confirm whether the bridge data itself is wrong before patching React code.
 - Use exact endpoint output and exact symbol names in conclusions.
 
+## Request Guard (since 2026-11-25)
+
+Both bridges use `shared/localGuard.mjs`. Before blaming MT4 or symbol resolution, rule out the guard:
+
+- `403 {"error":"Origin not allowed"}`: the browser origin is not in `BRIDGE_ALLOWED_ORIGINS` (default `http://127.0.0.1:3000`, `http://127.0.0.1:3000`). Common cause: Vite on another port, or opening the app via a LAN IP.
+- `403 {"error":"Host not allowed"}`: the request reached the bridge with a non-loopback `Host`. Use `127.0.0.1`, or add the host to `BRIDGE_ALLOWED_HOSTS`.
+- Connection refused from another machine is expected: bridges bind `127.0.0.1` unless `BRIDGE_HOST` is set.
+- A bridge still listening on `0.0.0.0` (check `netstat -ano | grep 8787`) is running pre-guard code and needs a restart.
+- Never "fix" a 403 by widening origins to `*`: anyone who can reach the bridge can place trades.
+
+## Safe Sandbox For Bridge Experiments
+
+Never start a second bridge against the live `headless-config.json` (auto-trading may be on, and two instances would double-trade). Instead:
+
+```bash
+sed -E 's/"enabled"\s*:\s*true/"enabled": false/g' mt5_bridge/headless-config.json > $SCRATCH/headless-off.json
+MT5_BRIDGE_PORT=18787 MT4_HEADLESS_CONFIG_FILE=$SCRATCH/headless-off.json \
+  MT4_BRIDGE_FILES_DIR=$SCRATCH/mt4_sandbox MT5_TRADING_ENABLED=false node mt5_bridge/server.mjs
+```
+
+The empty `mt4_sandbox` dir guarantees no command file reaches the terminal; confirm it is still empty afterwards. Use `curl -m 4`: `/health` can hang while the native MT5 probe waits, so prefer `/api/mt4/policy-events` or `/api/mt4/symbols` as liveness checks. Stop only the sandbox PID.
+
 ## Common Questions To Answer
 
 - Are candles and ticks coming from the same broker symbol?
@@ -36,6 +58,7 @@ Use this skill to isolate whether a problem comes from MT4 export, bridge parsin
 - Is a manual MT4 order missing because it is still pending?
 - Is the bridge exporting only filled positions?
 - Did the EA export the expected CSV files?
+- Is a 403 coming from the request guard rather than the bridge route?
 
 ## Deliverable
 

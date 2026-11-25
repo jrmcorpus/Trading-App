@@ -6,6 +6,7 @@
 - `mt5_bridge/MT4_Execution_EA.mq4`
 - `mt5_bridge/MT4_Candle_Exporter.mq4`
 - `mt5_bridge/MT4_EXECUTION_EA_GUIDE.md`
+- `shared/localGuard.mjs` (loopback bind, origin/host allowlist for both bridges)
 
 ## Main Endpoints
 
@@ -16,6 +17,9 @@
 - `/api/mt4/history`
 - `/api/mt4/headless/status`
 - `/api/mt4/symbols`
+- `/api/mt4/policy-events`
+- `POST /api/mt4/orders/policy-check` (dry-run risk policy, no execution)
+- `POST /api/mt4/orders/prepare` -> `POST /api/mt4/orders/confirm` (live execution)
 
 ## Common Diagnostic Sequence
 
@@ -31,3 +35,5 @@
 - Manual pending orders may not appear in the web app until filled.
 - Bridge issues often show up as symbol family mismatches.
 - The UI can appear wrong when candles and ticks resolve different broker symbols.
+- Use `127.0.0.1`, not `localhost`: on Windows Node may resolve `localhost` to `::1`, which a loopback-IPv4 bridge does not listen on.
+- Browser traffic goes through the Vite proxy (`/api/mt4`), which forwards the page `Origin`; direct calls from scripts send no `Origin` and are allowed.
