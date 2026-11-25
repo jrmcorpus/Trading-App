@@ -47,3 +47,8 @@ logs/
 
 # Agent scratch
 .codex/
+
+# Local artifacts (compiled EA is built from MT4_Execution_EA.mq4 in MetaEditor)
+*.ex4
+*.ex5
+*.zip

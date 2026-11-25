@@ -297,7 +297,7 @@ const Dashboard: React.FC<DashboardProps> = (props) => {
 interface TradingJournalProps {
   trades: Trade[];
   onAddTrade: (trade: Omit<Trade, 'id'>) => void; // Callback
-  currentBalance: number;![02](image.png)
+  currentBalance: number;
 }0
 ```
 s
