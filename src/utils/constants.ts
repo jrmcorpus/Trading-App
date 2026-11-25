@@ -11,12 +11,12 @@ export const ACCOUNT_CONFIG = {
   DEFAULT_RISK_PERCENT: 1.0, // 1% per trade
 };
 
-const rawContractUnits = Number(import.meta.env.VITE_MT4_CONTRACT_UNITS || 1000);
+const rawContractUnits = Number(import.meta.env?.VITE_MT4_CONTRACT_UNITS || 1000);
 const contractUnits = Number.isFinite(rawContractUnits) && rawContractUnits > 0 ? rawContractUnits : 1000;
 const pipValuePerFullLot = contractUnits * 0.0001; // Assumes USD quote (e.g., EURUSD)
-const rawMinLot = Number(import.meta.env.VITE_MT4_MIN_LOT || 0.01);
+const rawMinLot = Number(import.meta.env?.VITE_MT4_MIN_LOT || 0.01);
 const minLotSize = Number.isFinite(rawMinLot) && rawMinLot > 0 ? rawMinLot : 0.01;
-const rawLotStep = Number(import.meta.env.VITE_MT4_LOT_STEP || minLotSize);
+const rawLotStep = Number(import.meta.env?.VITE_MT4_LOT_STEP || minLotSize);
 const lotStep = Number.isFinite(rawLotStep) && rawLotStep > 0 ? rawLotStep : minLotSize;
 
 export const MICRO_LOT_CONFIG = {

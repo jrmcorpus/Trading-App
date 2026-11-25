@@ -18,6 +18,10 @@ export interface OrderDeduplicationConfig {
   enabled: boolean;
 }
 
+// Map keys must not depend on caller casing/whitespace, or "eurusd" would
+// bypass the cooldown set by "EURUSD".
+const symbolKey = (symbol: string): string => String(symbol || "").trim().toUpperCase();
+
 const DEFAULT_CONFIG: OrderDeduplicationConfig = {
   cooldownMs: 5 * 60 * 1000, // 5 minutes cooldown between same symbol
   enabled: true,
@@ -59,6 +63,7 @@ export class OrderDeduplicator {
     side?: string,
     price?: number
   ): string | null {
+    symbol = symbolKey(symbol);
     if (!this.config.enabled) {
       return null; // Deduplication disabled
     }
@@ -92,6 +97,7 @@ export class OrderDeduplicator {
    * Register an order as sent
    */
   registerOrder(symbol: string, action: string, side?: string, price?: number): void {
+    symbol = symbolKey(symbol);
     const orderKey = this.generateOrderKey(symbol, action, side, price);
     const order: PendingOrder = {
       symbol,
@@ -114,6 +120,7 @@ export class OrderDeduplicator {
    * Clear/remove an order as filled or cancelled
    */
   clearOrder(symbol: string, orderKey?: string): void {
+    symbol = symbolKey(symbol);
     if (!this.pendingOrders.has(symbol)) {
       return;
     }
@@ -138,6 +145,7 @@ export class OrderDeduplicator {
    * Clear all orders for a symbol (after fill or failure)
    */
   clearSymbol(symbol: string): void {
+    symbol = symbolKey(symbol);
     this.pendingOrders.delete(symbol);
   }
 
@@ -145,6 +153,7 @@ export class OrderDeduplicator {
    * Get all pending orders for a symbol
    */
   getPendingOrders(symbol: string): PendingOrder[] {
+    symbol = symbolKey(symbol);
     return this.pendingOrders.get(symbol) || [];
   }
 

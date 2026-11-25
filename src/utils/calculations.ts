@@ -3,8 +3,8 @@
  * Contract-size aware calculations
  */
 
-import { ACCOUNT_CONFIG, MICRO_LOT_CONFIG } from "./constants";
-import { RiskCalculation } from "../types";
+import { ACCOUNT_CONFIG, MICRO_LOT_CONFIG } from "./constants.ts";
+import type { RiskCalculation } from "../types/index.ts";
 
 /**
  * Calculate pip value based on lot size
