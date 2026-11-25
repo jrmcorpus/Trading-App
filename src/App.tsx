@@ -11,6 +11,7 @@ import MarketAnalysis from "./components/MarketAnalysis";
 import PortfolioManager from "./components/PortfolioManager";
 import CryptoWorkspace from "./components/CryptoWorkspaceFull";
 import TradingAssistant from "./components/TradingAssistant";
+import PanelErrorBoundary from "./components/PanelErrorBoundary";
 import { Trade } from "./types";
 import { ACCOUNT_CONFIG, THEME } from "./utils/constants";
 import {
@@ -441,7 +442,9 @@ const App: React.FC = () => {
           )}
 
           <div style={{ display: currentPage === "assistant" ? "block" : "none" }}>
-            <TradingAssistant trades={trades} />
+            <PanelErrorBoundary name="Trading Assistant">
+              <TradingAssistant trades={trades} />
+            </PanelErrorBoundary>
           </div>
 
           {currentPage === "risk" && (
@@ -456,15 +459,21 @@ const App: React.FC = () => {
           )}
 
           {currentPage === "market" && (
-            <MarketAnalysis selectedAsset={selectedAsset} />
+            <PanelErrorBoundary name="Market Analysis">
+              <MarketAnalysis selectedAsset={selectedAsset} />
+            </PanelErrorBoundary>
           )}
 
           {currentPage === "portfolio" && (
-            <PortfolioManager trades={trades} currentBalance={currentBalance} />
+            <PanelErrorBoundary name="Portfolio">
+              <PortfolioManager trades={trades} currentBalance={currentBalance} />
+            </PanelErrorBoundary>
           )}
           {cryptoMounted && (
             <div style={{ display: currentPage === "crypto" ? "block" : "none" }}>
-              <CryptoWorkspace />
+              <PanelErrorBoundary name="Crypto Workspace">
+                <CryptoWorkspace />
+              </PanelErrorBoundary>
             </div>
           )}
         </div>

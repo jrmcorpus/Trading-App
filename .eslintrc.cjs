@@ -12,7 +12,7 @@ module.exports = {
     sourceType: "module",
     ecmaFeatures: { jsx: true },
   },
-  ignorePatterns: ["dist/", "node_modules/", "binance_bridge/node_modules/", "mt5_bridge/node_modules/", "src/components/TradingAssistant.tsx"],
+  ignorePatterns: ["dist/", "node_modules/", "binance_bridge/node_modules/", "mt5_bridge/node_modules/"],
   rules: {
     "no-undef": "error",
     "no-unreachable": "error",
