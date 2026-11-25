@@ -35,6 +35,7 @@ type PageView =
 
 const App: React.FC = () => {
   const [currentPage, setCurrentPage] = useState<PageView>("dashboard");
+  const [cryptoMounted, setCryptoMounted] = useState(false);
   const [manualTrades, setManualTrades] = useState<Trade[]>(() => {
     if (typeof window === "undefined") return [];
     return parseStoredManualTrades(window.localStorage.getItem(MANUAL_TRADES_STORAGE_KEY));
@@ -208,6 +209,26 @@ const App: React.FC = () => {
     { id: "crypto", label: "Crypto", icon: "C" },
   ];
 
+  const cryptoSections: Array<{ id: string; label: string; action?: "sync-price" }> = [
+    { id: "crypto-overview", label: "Overview" },
+    { id: "crypto-snapshots", label: "Snapshots" },
+    { id: "crypto-performance", label: "Performance" },
+    { id: "crypto-holdings", label: "Holdings" },
+    { id: "crypto-summary", label: "Trading summary" },
+    { id: "crypto-earn-calculator", label: "Earn calculator" },
+    { id: "crypto-market", label: "Market analysis" },
+    { id: "crypto-history", label: "Trade history" },
+    { id: "crypto-dca", label: "DCA simulator" },
+    { id: "crypto-sync-price", label: "Sync market price", action: "sync-price" },
+  ];
+
+  const jumpToCryptoSection = (sectionId: string) => {
+    setCurrentPage("crypto");
+    setCryptoMounted(true);
+    window.setTimeout(() => {
+      document.getElementById(sectionId)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 60);
+  };
   const totalPnL = trades
     .filter((t) => t.is_closed)
     .reduce((sum, t) => sum + (t.pnl_usd || 0), 0);
@@ -278,9 +299,13 @@ const App: React.FC = () => {
         {/* Navigation Menu */}
         <nav className="flex-1 p-4 mt-6 space-y-2">
           {navItems.map((item) => (
+            <React.Fragment key={item.id}>
             <button
               key={item.id}
-              onClick={() => setCurrentPage(item.id)}
+              onClick={() => {
+                setCurrentPage(item.id);
+                if (item.id === "crypto") setCryptoMounted(true);
+              }}
               className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-all duration-200 ${
                 currentPage === item.id
                   ? "bg-emerald-400/10 border border-emerald-400/50 text-emerald-400 font-semibold shadow-lg shadow-emerald-400/10"
@@ -291,6 +316,21 @@ const App: React.FC = () => {
               <span className="text-xl flex-shrink-0">{item.icon}</span>
               {sidebarOpen && <span className="text-sm font-medium">{item.label}</span>}
             </button>
+            {item.id === "crypto" && sidebarOpen && currentPage === "crypto" && (
+              <div className="ml-4 space-y-1 border-l border-emerald-400/20 pl-3" aria-label="Crypto sections">
+                {cryptoSections.map((section) => (
+                  <button
+                    key={section.id}
+                    type="button"
+                    onClick={() => section.action === "sync-price" ? window.dispatchEvent(new Event("crypto-sync-market-price")) : jumpToCryptoSection(section.id)}
+                    className="w-full rounded-md px-3 py-2 text-left text-xs text-slate-400 transition-colors hover:bg-slate-700/50 hover:text-emerald-300"
+                  >
+                    {section.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            </React.Fragment>
           ))}
         </nav>
 
@@ -422,8 +462,10 @@ const App: React.FC = () => {
           {currentPage === "portfolio" && (
             <PortfolioManager trades={trades} currentBalance={currentBalance} />
           )}
-          {currentPage === "crypto" && (
-            <CryptoWorkspace />
+          {cryptoMounted && (
+            <div style={{ display: currentPage === "crypto" ? "block" : "none" }}>
+              <CryptoWorkspace />
+            </div>
           )}
         </div>
       </main>

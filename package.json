@@ -13,7 +13,9 @@
     "market-bridge": "node mt5_bridge/server.mjs",
     "mt5-bridge": "node mt5_bridge/server.mjs",
     "test:mt5": "python -m unittest discover -s mt5_bridge -p \"test_*.py\"",
-    "test:binance": "node --test binance_bridge/binance_client.test.mjs"
+    "test:binance": "node --test binance_bridge/binance_client.test.mjs",
+    "test:crypto": "node --experimental-strip-types src/utils/cryptoStrategy.test.mjs",
+    "test:earn": "node --experimental-strip-types --test src/utils/simpleEarn.test.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.38.0",
@@ -29,6 +31,7 @@
     "@vitejs/plugin-react": "^4.1.0",
     "autoprefixer": "^10.4.15",
     "eslint": "^8.48.0",
+    "eslint-plugin-react-hooks": "^4.6.2",
     "postcss": "^8.4.30",
     "tailwindcss": "^3.3.0",
     "terser": "^5.51.2",

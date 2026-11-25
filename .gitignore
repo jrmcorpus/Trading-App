@@ -44,3 +44,6 @@ tmp_*.json
 # Logs
 logs/
 *.log
+
+# Agent scratch
+.codex/

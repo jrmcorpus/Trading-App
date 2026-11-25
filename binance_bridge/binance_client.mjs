@@ -2,6 +2,8 @@ import crypto from "node:crypto";
 
 const DEFAULT_BASE_URL = "https://api.binance.com";
 const MAX_LIMIT = 1000;
+const MAX_TICKER_SYMBOLS = 50;
+const TICKER_FALLBACK_CONCURRENCY = 5;
 
 const toBoolean = (value, fallback = false) => {
   if (value === undefined || value === null || value === "") return fallback;
@@ -61,6 +63,15 @@ const normalizeBalances = (balances) =>
       };
     })
     .filter((balance) => balance.asset && (toFiniteNumber(balance.free) !== 0 || toFiniteNumber(balance.locked) !== 0));
+
+const normalizeTickerRows = (data) =>
+  (Array.isArray(data) ? data : [data]).filter(Boolean).map((row) => ({
+    symbol: String(row.symbol || ""),
+    price: String(row.lastPrice || "0"),
+    changePercent: String(row.priceChangePercent || "0"),
+    quoteVolume: String(row.quoteVolume || "0"),
+    closeTime: Number(row.closeTime || 0),
+  }));
 
 const createBinanceClient = (env = process.env, fetchImpl = fetch) => {
   const apiKey = String(env.BINANCE_API_KEY || "").trim();
@@ -155,28 +166,56 @@ const createBinanceClient = (env = process.env, fetchImpl = fetch) => {
       };
     },
 
+    async getOpenOrders({ symbol } = {}) {
+      const normalizedSymbol = String(symbol || "").trim().toUpperCase();
+      const result = await request("/api/v3/openOrders", {
+        params: { symbol: normalizedSymbol || undefined },
+        signed: true,
+      });
+      if (!result.ok) return result;
+      return {
+        ok: true,
+        orders: (Array.isArray(result.data) ? result.data : []).map((row) => ({
+          orderId: String(row.orderId || ""),
+          symbol: String(row.symbol || normalizedSymbol),
+          side: String(row.side || "").toUpperCase(),
+          price: String(row.price || "0"),
+          quantity: String(row.origQty || "0"),
+          executedQuantity: String(row.executedQty || "0"),
+          status: String(row.status || ""),
+          time: Number(row.time || row.updateTime || 0),
+        })),
+      };
+    },
+
     async getTicker(symbols = []) {
       const normalizedSymbols = symbols
         .map((symbol) => String(symbol).trim().toUpperCase())
         .filter(Boolean)
-        .slice(0, 50);
-      const results = normalizedSymbols.length
-        ? await Promise.all(normalizedSymbols.map((symbol) => request("/api/v3/ticker/24hr", { params: { symbol } })))
-        : [await request("/api/v3/ticker/24hr")];
+        .filter((symbol, index, list) => list.indexOf(symbol) === index)
+        .slice(0, MAX_TICKER_SYMBOLS);
+      const batchResult = await request("/api/v3/ticker/24hr", {
+        params: normalizedSymbols.length ? { symbols: JSON.stringify(normalizedSymbols) } : {},
+      });
+      if (batchResult.ok) {
+        return { ok: true, tickers: normalizeTickerRows(batchResult.data), warnings: [] };
+      }
+
+      // Binance rejects a whole symbols batch when it contains one delisted or
+      // unsupported pair. Keep the sync useful by retrying those pairs in a
+      // bounded fallback, without recreating the original request burst.
+      if (!normalizedSymbols.length || String(batchResult.error?.code) !== "-1121") return batchResult;
+      const results = [];
+      for (let index = 0; index < normalizedSymbols.length; index += TICKER_FALLBACK_CONCURRENCY) {
+        const chunk = normalizedSymbols.slice(index, index + TICKER_FALLBACK_CONCURRENCY);
+        results.push(...await Promise.all(chunk.map((symbol) => request("/api/v3/ticker/24hr", { params: { symbol } }))));
+      }
       const failed = results.filter((result) => !result.ok);
-      const rows = results
-        .filter((result) => result.ok)
-        .flatMap((result) => Array.isArray(result.data) ? result.data : [result.data]);
+      const rows = results.filter((result) => result.ok).flatMap((result) => normalizeTickerRows(result.data));
       if (!rows.length && failed.length) return failed[0];
       return {
         ok: true,
-        tickers: rows.map((row) => ({
-          symbol: String(row.symbol || ""),
-          price: String(row.lastPrice || "0"),
-          changePercent: String(row.priceChangePercent || "0"),
-          quoteVolume: String(row.quoteVolume || "0"),
-          closeTime: Number(row.closeTime || 0),
-        })),
+        tickers: rows,
         warnings: failed.map((result) => result.error).filter(Boolean),
       };
     },
@@ -203,11 +242,11 @@ const createBinanceClient = (env = process.env, fetchImpl = fetch) => {
       };
     },
 
-    async getTrades({ symbol, limit = 100 } = {}) {
+    async getTrades({ symbol, limit = 1000, fromId, startTime, endTime } = {}) {
       const normalizedSymbol = String(symbol || "").trim().toUpperCase();
       if (!normalizedSymbol) return { ok: false, status: 400, error: { code: "SYMBOL_REQUIRED", message: "symbol is required" } };
       const result = await request("/api/v3/myTrades", {
-        params: { symbol: normalizedSymbol, limit: normalizeLimit(limit) },
+        params: { symbol: normalizedSymbol, limit: normalizeLimit(limit), fromId, startTime, endTime },
         signed: true,
       });
       if (!result.ok) return result;
@@ -228,6 +267,101 @@ const createBinanceClient = (env = process.env, fetchImpl = fetch) => {
           isMaker: Boolean(row.isMaker),
         })),
       };
+    },
+    async getEarnAccount() {
+      const result = await request("/sapi/v1/simple-earn/account", { signed: true });
+      if (!result.ok) return result;
+      return { ok: true, account: result.data || {} };
+    },    async getEarnProducts({ productType, asset, current = 1, size = 100 } = {}) {
+      const types = productType ? [String(productType).toUpperCase()] : ["FLEXIBLE", "LOCKED"];
+      const results = await Promise.all(types.map(async (type) => {
+        const family = type === "LOCKED" ? "locked" : "flexible";
+        const result = await request(`/sapi/v1/simple-earn/${family}/list`, {
+          params: { asset: asset ? String(asset).trim().toUpperCase() : undefined, current: Math.max(1, Math.floor(Number(current) || 1)), size: normalizeLimit(size, 100) },
+          signed: true,
+        });
+        return { type, result };
+      }));
+      const failed = results.filter(({ result }) => !result.ok);
+      const products = results.flatMap(({ type, result }) => result.ok
+        ? (Array.isArray(result.data?.rows) ? result.data.rows : Array.isArray(result.data) ? result.data : []).map((row) => ({ ...row, productType: type }))
+        : []);
+      if (!products.length && failed.length === results.length) return failed[0].result;
+      return {
+        ok: true,
+        products,
+        warnings: failed.map(({ type, result }) => ({ productType: type, error: result.error })).filter((warning) => warning.error),
+      };
+    },
+    async getEarnPositions({ productType } = {}) {
+      const types = productType ? [String(productType).toUpperCase()] : ["FLEXIBLE", "LOCKED"];
+      const results = await Promise.all(types.map(async (type) => {
+        const path = type === "LOCKED" ? "/sapi/v1/simple-earn/locked/position" : "/sapi/v1/simple-earn/flexible/position";
+        const result = await request(path, { signed: true });
+        return { type, result };
+      }));
+      const failed = results.filter(({ result }) => !result.ok);
+      const positions = results.flatMap(({ type, result }) => result.ok ? (Array.isArray(result.data?.rows) ? result.data.rows : Array.isArray(result.data) ? result.data : []).map((row) => ({ ...row, productType: type })) : []);
+      if (!positions.length && failed.length === results.length) return failed[0].result;
+      return { ok: true, positions, warnings: failed.map(({ type, result }) => ({ productType: type, error: result.error })).filter((warning) => warning.error) };
+    },
+
+    async getEarnHistory({ productType, eventType, startTime, endTime, current = 1, size = 100 } = {}) {
+      const types = productType ? [String(productType).toUpperCase()] : ["FLEXIBLE", "LOCKED"];
+      const eventTypes = eventType ? [String(eventType).toUpperCase()] : ["SUBSCRIPTION", "REDEMPTION", "REWARD"];
+      const pathFor = (type, event) => {
+        const family = type === "LOCKED" ? "locked" : "flexible";
+        const suffix = event === "SUBSCRIPTION" ? "subscriptionRecord" : event === "REDEMPTION" ? "redemptionRecord" : "rewardsRecord";
+        return "/sapi/v1/simple-earn/" + family + "/history/" + suffix;
+      };
+      const results = [];
+      for (const type of types) {
+        for (const event of eventTypes) {
+          const result = await request(pathFor(type, event), { params: { startTime, endTime, type: event === "REWARD" ? "ALL" : undefined, current: Math.max(1, Math.floor(Number(current) || 1)), size: normalizeLimit(size, 100) }, signed: true });
+          results.push({ type, event, result });
+        }
+      }
+      const failed = results.filter(({ result }) => !result.ok);
+      const rows = results.flatMap(({ type, event, result }) => result.ok ? (Array.isArray(result.data?.rows) ? result.data.rows : Array.isArray(result.data) ? result.data : []).map((row) => ({ ...row, productType: type, eventType: event })) : []);
+      if (!rows.length && failed.length === results.length) return failed[0].result;
+      return { ok: true, rows, warnings: failed.map(({ type, event, result }) => ({ productType: type, eventType: event, error: result.error })).filter((warning) => warning.error) };
+    },    async getAllTrades({ symbols = [], maxPagesPerSymbol = 1000 } = {}) {
+      const normalizedSymbols = symbols
+        .map((symbol) => String(symbol).trim().toUpperCase())
+        .filter(Boolean)
+        .filter((symbol, index, list) => list.indexOf(symbol) === index)
+        .slice(0, 50);
+      const trades = [];
+      const warnings = [];
+      let complete = true;
+      const pageLimit = Math.max(1, Math.min(1000, Math.floor(Number(maxPagesPerSymbol) || 1000)));
+
+      for (const symbol of normalizedSymbols) {
+        let fromId = 0;
+        let page = 0;
+        while (page < pageLimit) {
+          const result = await this.getTrades({ symbol, limit: 1000, fromId });
+          if (!result.ok) {
+            warnings.push({ symbol, error: result.error });
+            complete = false;
+            break;
+          }
+          trades.push(...result.trades);
+          page += 1;
+          if (result.trades.length < 1000) break;
+          const nextFromId = Number(result.trades[result.trades.length - 1]?.id) + 1;
+          if (!Number.isSafeInteger(nextFromId) || nextFromId <= fromId) {
+            warnings.push({ symbol, error: { code: "PAGINATION_STALLED", message: "Trade pagination stopped safely" } });
+            complete = false;
+            break;
+          }
+          fromId = nextFromId;
+        }
+        if (page >= pageLimit) complete = false;
+      }
+
+      trades.sort((left, right) => left.time - right.time || Number(left.id) - Number(right.id));
+      return { ok: true, symbols: normalizedSymbols, trades, complete, warnings };
     },
   };
 };

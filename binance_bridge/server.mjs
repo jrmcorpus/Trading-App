@@ -26,6 +26,10 @@ const loadEnvFromFile = (filePath) => {
 loadEnvFromFile(new URL("../.env.local", import.meta.url));
 const PORT = Number(process.env.BINANCE_BRIDGE_PORT || 8788);
 const client = createBinanceClient(process.env);
+const configuredHistorySymbols = String(process.env.BINANCE_HISTORY_SYMBOLS || "")
+  .split(",")
+  .map((symbol) => symbol.trim().toUpperCase())
+  .filter(Boolean);
 
 const sendJson = (res, status, payload) => {
   res.writeHead(status, {
@@ -63,6 +67,13 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (url.pathname === "/api/binance/open-orders" && req.method === "GET") {
+    await respond(res, () => client.getOpenOrders({
+      symbol: url.searchParams.get("symbol"),
+    }));
+    return;
+  }
+
   if (url.pathname === "/api/binance/ticker" && req.method === "GET") {
     const symbols = String(url.searchParams.get("symbols") || "").split(",").filter(Boolean);
     await respond(res, () => client.getTicker(symbols));
@@ -74,6 +85,96 @@ const server = http.createServer(async (req, res) => {
       symbol: url.searchParams.get("symbol"),
       interval: url.searchParams.get("interval") || "1h",
       limit: url.searchParams.get("limit") || "200",
+    }));
+    return;
+  }
+
+  if (url.pathname === "/api/binance/earn/health" && req.method === "GET") {
+    sendJson(res, 200, { ...client.getHealth(), earnReadOnly: true });
+    return;
+  }
+
+  if (url.pathname === "/api/binance/earn/account" && req.method === "GET") {
+    await respond(res, () => client.getEarnAccount());
+    return;
+  }  if (url.pathname === "/api/binance/earn/summary" && req.method === "GET") {
+    await respond(res, async () => {
+      const result = await client.getEarnPositions();
+      if (!result.ok) return result;
+      const byAsset = {};
+      (result.positions || []).forEach((position) => {
+        const asset = String(position.asset || position.rewardAsset || "").toUpperCase();
+        if (!asset) return;
+        const amount = Number(position.amount || position.currentAmount || position.principalAmount || 0);
+        byAsset[asset] = (byAsset[asset] || 0) + (Number.isFinite(amount) ? amount : 0);
+      });
+      return { ok: true, summary: { positionCount: (result.positions || []).length, byAsset }, warnings: result.warnings || [] };
+    });
+    return;
+  }
+  if (url.pathname === "/api/binance/earn/products" && req.method === "GET") {
+    const productType = String(url.searchParams.get("productType") || "").toUpperCase();
+    const asset = String(url.searchParams.get("asset") || "").trim().toUpperCase();
+    if (productType && !["FLEXIBLE", "LOCKED"].includes(productType)) {
+      sendJson(res, 400, { ok: false, error: { code: "INVALID_PRODUCT_TYPE", message: "productType must be FLEXIBLE or LOCKED" } });
+      return;
+    }
+    if (asset && !/^[A-Z0-9]{1,20}$/.test(asset)) {
+      sendJson(res, 400, { ok: false, error: { code: "INVALID_ASSET", message: "asset must contain only letters and numbers" } });
+      return;
+    }
+    await respond(res, () => client.getEarnProducts({
+      productType: productType || undefined,
+      asset: asset || undefined,
+      current: url.searchParams.get("current") || "1",
+      size: url.searchParams.get("size") || "100",
+    }));
+    return;
+  }
+  if (url.pathname === "/api/binance/earn/positions" && req.method === "GET") {
+    const productType = String(url.searchParams.get("productType") || "").toUpperCase();
+    if (productType && !["FLEXIBLE", "LOCKED"].includes(productType)) {
+      sendJson(res, 400, { ok: false, error: { code: "INVALID_PRODUCT_TYPE", message: "productType must be FLEXIBLE or LOCKED" } });
+      return;
+    }
+    await respond(res, () => client.getEarnPositions({ productType: productType || undefined }));
+    return;
+  }
+
+  if (url.pathname === "/api/binance/earn/history" && req.method === "GET") {
+    const productType = String(url.searchParams.get("productType") || "").toUpperCase();
+    const eventType = String(url.searchParams.get("eventType") || "").toUpperCase();
+    if (productType && !["FLEXIBLE", "LOCKED"].includes(productType)) {
+      sendJson(res, 400, { ok: false, error: { code: "INVALID_PRODUCT_TYPE", message: "productType must be FLEXIBLE or LOCKED" } });
+      return;
+    }
+    if (eventType && !["SUBSCRIPTION", "REDEMPTION", "REWARD"].includes(eventType)) {
+      sendJson(res, 400, { ok: false, error: { code: "INVALID_EVENT_TYPE", message: "eventType is invalid" } });
+      return;
+    }
+    await respond(res, () => client.getEarnHistory({
+      productType: productType || undefined,
+      eventType: eventType || undefined,
+      startTime: url.searchParams.get("startTime") || undefined,
+      endTime: url.searchParams.get("endTime") || undefined,
+      current: url.searchParams.get("current") || "1",
+      size: url.searchParams.get("size") || "100",
+    }));
+    return;
+  }
+  if (url.pathname === "/api/binance/trades/all" && req.method === "GET") {
+    const requestedSymbols = String(url.searchParams.get("symbols") || "")
+      .split(",")
+      .map((symbol) => symbol.trim().toUpperCase())
+      .filter(Boolean);
+    const symbols = [...new Set([...requestedSymbols, ...configuredHistorySymbols])];
+    if (!symbols.length) {
+      sendJson(res, 400, { ok: false, error: { code: "SYMBOLS_REQUIRED", message: "symbols query param or BINANCE_HISTORY_SYMBOLS is required" } });
+      return;
+    }
+    await respond(res, () => client.getAllTrades({
+      symbols,
+      maxPagesPerSymbol: url.searchParams.get("maxPagesPerSymbol") || "1000",
     }));
     return;
   }
