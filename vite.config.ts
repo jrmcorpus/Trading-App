@@ -34,9 +34,9 @@ const loadEnvFromFile = (filePath: string) => {
 export default defineConfig(() => {
   loadEnvFromFile(path.resolve(process.cwd(), ".env.local"));
   const bridgePort = Number(process.env.MT5_BRIDGE_PORT || 8787);
-  const bridgeTarget = `http://localhost:${bridgePort}`;
+  const bridgeTarget = `http://127.0.0.1:${bridgePort}`;
   const binancePort = Number(process.env.BINANCE_BRIDGE_PORT || 8788);
-  const binanceTarget = `http://localhost:${binancePort}`;
+  const binanceTarget = `http://127.0.0.1:${binancePort}`;
 
   return {
     plugins: [react()],

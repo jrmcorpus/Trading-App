@@ -2,6 +2,7 @@ import http from "node:http";
 import { URL } from "node:url";
 import fs from "node:fs";
 import { createBinanceClient } from "./binance_client.mjs";
+import { createLocalGuard } from "../shared/localGuard.mjs";
 
 const loadEnvFromFile = (filePath) => {
   try {
@@ -25,6 +26,7 @@ const loadEnvFromFile = (filePath) => {
 
 loadEnvFromFile(new URL("../.env.local", import.meta.url));
 const PORT = Number(process.env.BINANCE_BRIDGE_PORT || 8788);
+const requestGuard = createLocalGuard(process.env, { methods: "GET,OPTIONS" });
 const client = createBinanceClient(process.env);
 const configuredHistorySymbols = String(process.env.BINANCE_HISTORY_SYMBOLS || "")
   .split(",")
@@ -34,9 +36,6 @@ const configuredHistorySymbols = String(process.env.BINANCE_HISTORY_SYMBOLS || "
 const sendJson = (res, status, payload) => {
   res.writeHead(status, {
     "Content-Type": "application/json",
-    "Access-Control-Allow-Origin": "http://localhost:3000",
-    "Access-Control-Allow-Methods": "GET,OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type",
   });
   res.end(JSON.stringify(payload));
 };
@@ -51,6 +50,10 @@ const respond = async (res, operation) => {
 };
 
 const server = http.createServer(async (req, res) => {
+  if (!requestGuard.apply(req, res)) {
+    return;
+  }
+
   if (req.method === "OPTIONS") {
     sendJson(res, 204, {});
     return;
@@ -190,7 +193,7 @@ const server = http.createServer(async (req, res) => {
   sendJson(res, 404, { ok: false, error: { code: "NOT_FOUND", message: "Not found" } });
 });
 
-server.listen(PORT, () => {
+server.listen(PORT, requestGuard.bindHost, () => {
   console.log(`[binance-bridge] listening on http://localhost:${PORT}`);
 });
 

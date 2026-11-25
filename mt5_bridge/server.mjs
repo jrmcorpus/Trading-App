@@ -7,6 +7,7 @@ import fs from "node:fs";
 import fsPromises from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { createHeadlessTrader } from "./headlessTrader.mjs";
+import { createLocalGuard } from "../shared/localGuard.mjs";
 
 const loadEnvFromFile = (filePath) => {
   if (!fs.existsSync(filePath)) return;
@@ -39,6 +40,7 @@ const cwd = process.cwd();
 loadEnvFromFile(path.resolve(cwd, ".env.local"));
 
 const PORT = Number(process.env.MT5_BRIDGE_PORT || 8787);
+const requestGuard = createLocalGuard(process.env, { methods: "GET,POST,OPTIONS" });
 const PYTHON_BIN = process.env.MT5_BRIDGE_PYTHON || "python";
 const scriptPath = path.resolve(process.cwd(), "mt5_bridge", "fetch_mt5_rates.py");
 const mt5AdapterPath = path.resolve(process.cwd(), "mt5_bridge", "mt5_adapter.py");
@@ -125,9 +127,6 @@ const readFileWithRetry = async (fullPath, attempts = 5, delayMs = 60) => {
 const sendJson = (res, status, payload) => {
   res.writeHead(status, {
     "Content-Type": "application/json",
-    "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type",
   });
   res.end(JSON.stringify(payload));
 };
@@ -2061,6 +2060,10 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (!requestGuard.apply(req, res)) {
+      return;
+    }
+
     if (req.method === "OPTIONS") {
       sendJson(res, 204, {});
       return;
@@ -2410,7 +2413,7 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, () => {
+server.listen(PORT, requestGuard.bindHost, () => {
   // eslint-disable-next-line no-console
   console.log(`[market-bridge] listening on http://localhost:${PORT}`);
 });
