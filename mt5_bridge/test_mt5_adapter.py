@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
-from mt5_bridge.mt5_adapter import dispatch
+from mt5_bridge.mt5_adapter import AdapterError, ServeSession, dispatch, serve
 
 
 class FakeMt5:
@@ -316,6 +316,122 @@ class Mt5AdapterTests(unittest.TestCase):
         self.assertEqual(fake.order_send_calls[0]["action"], FakeMt5.TRADE_ACTION_SLTP)
         self.assertEqual(fake.order_send_calls[0]["position"], 77)
         self.assertEqual(fake.order_send_calls[0]["tp"], 1.11)
+
+
+class ServeModeTests(unittest.TestCase):
+    def _run(self, lines, fake, initializer=None):
+        import io
+        import json
+
+        stdin = io.StringIO("".join(json.dumps(line) + "\n" for line in lines))
+        stdout = io.StringIO()
+        code = serve(stdin=stdin, stdout=stdout, loader=lambda: fake, initializer=initializer or (lambda mt5: None), trading_enabled=False)
+        return code, [json.loads(row) for row in stdout.getvalue().splitlines() if row.strip()]
+
+    def test_serve_answers_each_line_with_matching_id_and_initializes_once(self):
+        calls = []
+        fake = FakeMt5()
+        code, rows = self._run(
+            [
+                {"id": "a", "payload": {"action": "health"}},
+                {"id": "b", "payload": {"action": "positions"}},
+                {"id": "c", "payload": {"action": "nope"}},
+            ],
+            fake,
+            initializer=lambda mt5: calls.append(1),
+        )
+
+        self.assertEqual(code, 0)
+        self.assertEqual(rows[0]["event"], "ready")
+        self.assertEqual([row["id"] for row in rows[1:]], ["a", "b", "c"])
+        self.assertTrue(rows[1]["response"]["ok"])
+        self.assertEqual(rows[2]["response"]["positions"][0]["ticket"], 77)
+        self.assertFalse(rows[3]["response"]["ok"])
+        self.assertEqual(len(calls), 1)
+
+    def test_serve_execute_respects_trading_gate(self):
+        fake = FakeMt5()
+        _, rows = self._run(
+            [{"id": 1, "payload": {"action": "execute", "request": {"action": "CLOSE", "ticket": 77}}}],
+            fake,
+        )
+
+        self.assertEqual(rows[1]["response"]["status"], "TRADING_DISABLED")
+        self.assertEqual(fake.order_send_calls, [])
+
+    def test_session_reinitializes_and_retries_read_after_terminal_loss(self):
+        class FlakyFake(FakeMt5):
+            def __init__(self):
+                super().__init__()
+                self.alive = False
+                self.position_calls = 0
+
+            def terminal_info(self):
+                return super().terminal_info() if self.alive else None
+
+            def positions_get(self, ticket=None):
+                self.position_calls += 1
+                if not self.alive:
+                    return None
+                return super().positions_get(ticket)
+
+            def last_error(self):
+                return (-10004, "No IPC connection")
+
+        fake = FlakyFake()
+        inits = []
+
+        def initializer(mt5):
+            inits.append(1)
+            mt5.alive = len(inits) > 1  # first connection is stale, re-init restores it
+
+        session = ServeSession(fake, initializer)
+        result = session.handle({"action": "positions"}, False)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(len(inits), 2)
+        self.assertEqual(fake.position_calls, 2)
+
+    def test_session_never_retries_execute_after_terminal_loss(self):
+        class DeadFake(FakeMt5):
+            def terminal_info(self):
+                return None
+
+            def order_check(self, request):
+                self.order_check_calls.append(request)
+                return None
+
+            def last_error(self):
+                return (-10004, "No IPC connection")
+
+        fake = DeadFake()
+        inits = []
+        session = ServeSession(fake, lambda mt5: inits.append(1))
+        with self.assertRaises(AdapterError):
+            session.handle({"action": "execute", "request": {"action": "CLOSE", "ticket": 77}}, True)
+
+        self.assertEqual(len(fake.order_check_calls), 1)
+        self.assertEqual(fake.order_send_calls, [])
+        self.assertEqual(len(inits), 1)
+        self.assertFalse(session.initialized)
+
+    def test_session_backs_off_after_failed_initialize(self):
+        clock = [100.0]
+        attempts = []
+
+        def failing(mt5):
+            attempts.append(1)
+            raise AdapterError("MT5 initialize failed: -10005 IPC timeout")
+
+        session = ServeSession(FakeMt5(), failing, clock=lambda: clock[0], backoff_sec=3.0)
+        for _ in range(3):
+            with self.assertRaises(AdapterError):
+                session.handle({"action": "health"}, False)
+        self.assertEqual(len(attempts), 1)
+        clock[0] += 3.1
+        with self.assertRaises(AdapterError):
+            session.handle({"action": "health"}, False)
+        self.assertEqual(len(attempts), 2)
 
 
 if __name__ == "__main__":

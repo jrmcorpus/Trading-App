@@ -1440,10 +1440,17 @@ const TradingAssistant: React.FC<TradingAssistantProps> = ({ trades }) => {
       const candidates = buildHealthCandidates(healthUrl);
       let lastStatus: number | null = null;
       let lastError = "";
-
+      // One 8 s limit for the whole check so the badge resolves to Online or Offline.
+      const healthAbort = new AbortController();
+      const healthTimer = window.setTimeout(() => healthAbort.abort(), 8000);
+      try {
       for (const url of candidates) {
         try {
-          const response = await fetch(url, { method: "GET" });
+          if (healthAbort.signal.aborted) {
+            lastError = "Bridge health check timed out";
+            break;
+          }
+          const response = await fetch(url, { method: "GET", signal: healthAbort.signal });
           const data = await readResponseJsonSafe(response);
           if (!active) return;
 
@@ -1487,8 +1494,15 @@ const TradingAssistant: React.FC<TradingAssistantProps> = ({ trades }) => {
           break;
         } catch (error) {
           if (!active) return;
-          lastError = error instanceof Error ? error.message : "Bridge unavailable";
+          lastError = healthAbort.signal.aborted
+            ? "Bridge health check timed out"
+            : error instanceof Error
+            ? error.message
+            : "Bridge unavailable";
         }
+      }
+      } finally {
+        window.clearTimeout(healthTimer);
       }
 
       if (!active) return;
@@ -3828,29 +3842,36 @@ const TradingAssistant: React.FC<TradingAssistantProps> = ({ trades }) => {
 
   useEffect(() => {
     let cancelled = false;
+    // Skip a cycle while the previous tick batch is still in flight.
+    let inFlight = false;
     const refreshLivePanelQuotes = async () => {
-      if (document.hidden) return;
-      const symbols = Array.from(new Set(panelSymbols.filter(Boolean)));
-      const quotes = await Promise.all(
-        symbols.map(async (symbol) => {
-          const tick = await fetchMt4Tick(symbol);
-          return tick ? ([symbol, tick] as const) : null;
-        })
-      );
-      if (cancelled) return;
-      setLivePanelQuotes((previous) => {
-        const next = { ...previous };
-        quotes.forEach((entry) => {
-          if (entry) next[entry[0]] = entry[1];
+      if (document.hidden || inFlight) return;
+      inFlight = true;
+      try {
+        const symbols = Array.from(new Set(panelSymbols.filter(Boolean)));
+        const quotes = await Promise.all(
+          symbols.map(async (symbol) => {
+            const tick = await fetchMt4Tick(symbol);
+            return tick ? ([symbol, tick] as const) : null;
+          })
+        );
+        if (cancelled) return;
+        setLivePanelQuotes((previous) => {
+          const next = { ...previous };
+          quotes.forEach((entry) => {
+            if (entry) next[entry[0]] = entry[1];
+          });
+          return next;
         });
-        return next;
-      });
+      } finally {
+        inFlight = false;
+      }
     };
 
     void refreshLivePanelQuotes();
     const intervalId = window.setInterval(() => {
       void refreshLivePanelQuotes();
-    }, 1000);
+    }, 2000);
     return () => {
       cancelled = true;
       window.clearInterval(intervalId);

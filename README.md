@@ -69,7 +69,8 @@ mt5_bridge/         MT4/MT5 bridge, headless trader, Python MT5 adapter, MQL4 EA
 binance_bridge/     Read-only Binance bridge
 shared/             Code shared by both bridges (request guard)
 scripts/            start-app.ps1 / stop-app.ps1
-Skills/             Agent skills for operating and tuning this repo
+.claude/skills/     Claude Code skills (trade review, pre-trade check, market brief, runtime ops)
+.claude/agents/     Claude Code agents (trading-analyst, risk-officer)
 db/schema.sql       Supabase schema (optional cloud persistence)
 docs/               Architecture, overnight mode, settings debugging, plans; docs/archive for older notes
 ```

@@ -162,6 +162,66 @@
         "mt5_bridge/server.mjs",
         "mt5_bridge/headlessTrader.mjs"
       ]
+    },
+    {
+      "name": "trade-review",
+      "priority": "P1",
+      "purpose": "Read-only review of closed MT4 trades by strategy tag, symbol, side and hour.",
+      "triggers": [
+        "review my trades",
+        "how did the bot do",
+        "weekly review"
+      ],
+      "key_files": [
+        ".claude/skills/trade-review/scripts/trade-stats.mjs"
+      ],
+      "commands": [
+        "node .claude/skills/trade-review/scripts/trade-stats.mjs --days 7"
+      ]
+    },
+    {
+      "name": "pre-trade-check",
+      "priority": "P1",
+      "purpose": "Lot size from broker tick value, R:R, min-lot over-risk and dry-run bridge policy for a planned trade.",
+      "triggers": [
+        "should I take this trade",
+        "what lot size",
+        "check this entry"
+      ],
+      "key_files": [
+        ".claude/skills/pre-trade-check/scripts/pretrade.mjs"
+      ],
+      "commands": [
+        "node .claude/skills/pre-trade-check/scripts/pretrade.mjs --symbol GOLD --side BUY --entry E --sl S --tp T"
+      ]
+    },
+    {
+      "name": "market-brief",
+      "priority": "P2",
+      "purpose": "Multi-timeframe structure, catalysts and open exposure before a session.",
+      "triggers": [
+        "morning brief",
+        "what is the market doing",
+        "brief me"
+      ],
+      "key_files": [
+        ".claude/skills/market-brief/scripts/brief.mjs"
+      ],
+      "commands": [
+        "node .claude/skills/market-brief/scripts/brief.mjs --symbols GOLD,ETHUSD"
+      ]
+    }
+  ],
+  "agents": [
+    {
+      "name": "trading-analyst",
+      "file": ".claude/agents/trading-analyst.md",
+      "mode": "read-only"
+    },
+    {
+      "name": "risk-officer",
+      "file": ".claude/agents/risk-officer.md",
+      "mode": "read-only review"
     }
   ]
 }

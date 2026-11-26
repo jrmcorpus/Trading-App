@@ -8,6 +8,7 @@ import fsPromises from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { createHeadlessTrader } from "./headlessTrader.mjs";
 import { createLocalGuard } from "../shared/localGuard.mjs";
+import { createMt5AdapterClient } from "./mt5AdapterClient.mjs";
 
 const loadEnvFromFile = (filePath) => {
   if (!fs.existsSync(filePath)) return;
@@ -183,39 +184,19 @@ const runFetcher = ({ symbol, timeframe, count }) =>
     });
   });
 
-const runMt5Adapter = ({ action, ...payload }) =>
-  new Promise((resolve) => {
-    const child = spawn(PYTHON_BIN, [mt5AdapterPath], { stdio: ["pipe", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
+// Persistent adapter + short read cache. Reads are cached/de-duplicated per
+// action+params; "execute" always goes straight through exactly once.
+const mt5Client = createMt5AdapterClient({
+  pythonBin: PYTHON_BIN,
+  scriptPath: mt5AdapterPath,
+  env: process.env,
+  persistent: String(process.env.MT5_ADAPTER_PERSISTENT || "true").trim().toLowerCase() !== "false",
+  callTimeoutMs: Number(process.env.MT5_ADAPTER_CALL_TIMEOUT_MS || 8000) || 8000,
+  executeTimeoutMs: Number(process.env.MT4_EXEC_TIMEOUT_MS || 20000) || 20000,
+});
+process.on("exit", () => mt5Client.close());
 
-    child.stdout.on("data", (chunk) => {
-      stdout += String(chunk);
-    });
-
-    child.stderr.on("data", (chunk) => {
-      stderr += String(chunk);
-    });
-
-    child.on("error", (err) => {
-      resolve({ ok: false, error: `MT5 adapter process failed: ${err.message}` });
-    });
-
-    child.on("close", () => {
-      try {
-        const parsed = JSON.parse(stdout || "{}");
-        if (parsed && typeof parsed === "object") {
-          resolve(parsed);
-          return;
-        }
-      } catch {
-        // Return a sanitized process-boundary error below.
-      }
-      resolve({ ok: false, error: stderr.trim() || "MT5 adapter returned invalid JSON" });
-    });
-
-    child.stdin.end(JSON.stringify({ action, ...payload }));
-  });
+const runMt5Adapter = (payload, options) => mt5Client.call(payload, options);
 
 const mt4SymbolCandidates = (symbol) => {
   const raw = String(symbol || "").toUpperCase().replace("/", "");
@@ -819,7 +800,8 @@ const evaluatePlaceRiskPolicy = async (request) => {
     return { ok: true, checks };
   }
 
-  const openResult = await listOpenPositions();
+  // Risk policy always reads live state, never the short read cache.
+  const openResult = await listOpenPositions({ fresh: true });
   if (openResult.ok) {
     const positions = Array.isArray(openResult.positions) ? openResult.positions : [];
     const openTradesOk = positions.length < maxOpenTrades;
@@ -835,8 +817,8 @@ const evaluatePlaceRiskPolicy = async (request) => {
     addCheck("open_positions_feed", false, openResult.error || "Could not read open positions");
   }
 
-  const historyResult = await readMt4History();
-  const accountResult = await readMt4AccountSnapshot();
+  const historyResult = await readMt4History({ fresh: true });
+  const accountResult = await readMt4AccountSnapshot({ fresh: true });
   if (historyResult.ok && Array.isArray(historyResult.trades)) {
     const target = normalizeCooldownKey(request.symbol);
     const cooldownCommentPrefixes = collectCooldownCommentPrefixes(request.comment);
@@ -950,9 +932,9 @@ const evaluatePlaceRiskPolicy = async (request) => {
   return { ok, checks };
 };
 
-const listOpenPositions = async () => {
+const listOpenPositions = async ({ fresh = false } = {}) => {
   if (MT5_NATIVE_MODE) {
-    return runMt5Adapter({ action: "positions" });
+    return runMt5Adapter({ action: "positions" }, { fresh });
   }
 
   try {
@@ -981,9 +963,9 @@ const listOpenPositions = async () => {
   }
 };
 
-const readMt4AccountSnapshot = async () => {
+const readMt4AccountSnapshot = async ({ fresh = false } = {}) => {
   if (MT5_NATIVE_MODE) {
-    return runMt5Adapter({ action: "account" });
+    return runMt5Adapter({ action: "account" }, { fresh });
   }
 
   try {
@@ -1019,9 +1001,9 @@ const readMt4AccountSnapshot = async () => {
   }
 };
 
-const readMt4History = async () => {
+const readMt4History = async ({ fresh = false } = {}) => {
   if (MT5_NATIVE_MODE) {
-    return runMt5Adapter({ action: "history", days: 90, limit: 500 });
+    return runMt5Adapter({ action: "history", days: 90, limit: 500 }, { fresh });
   }
 
   try {
@@ -2053,6 +2035,45 @@ const headlessTrader = await createHeadlessTrader({
   executeMt4Command,
 });
 
+// /health serves the last known MT5 status; a background loop refreshes it so
+// the endpoint never blocks on the terminal.
+const MT5_HEALTH_REFRESH_MS = 5000;
+const mt5HealthState = { last: null, checkedAtMs: 0, refreshing: null };
+const refreshMt5Health = () => {
+  if (!mt5HealthState.refreshing) {
+    mt5HealthState.refreshing = runMt5Adapter({ action: "health" }, { fresh: true })
+      .then((result) => {
+        mt5HealthState.last = result;
+        mt5HealthState.checkedAtMs = Date.now();
+      })
+      .catch((err) => {
+        mt5HealthState.last = { ok: false, error: err instanceof Error ? err.message : String(err) };
+        mt5HealthState.checkedAtMs = Date.now();
+      })
+      .finally(() => {
+        mt5HealthState.refreshing = null;
+      });
+  }
+  return mt5HealthState.refreshing;
+};
+const getMt5HealthSnapshot = () => {
+  if (!mt5HealthState.last) {
+    void refreshMt5Health();
+    return { ok: false, pending: true, error: "MT5 status not checked yet" };
+  }
+  return {
+    ...mt5HealthState.last,
+    checked_at_ms: mt5HealthState.checkedAtMs,
+    age_ms: Date.now() - mt5HealthState.checkedAtMs,
+  };
+};
+if (MT5_NATIVE_MODE) {
+  void refreshMt5Health();
+  setInterval(() => {
+    void refreshMt5Health();
+  }, MT5_HEALTH_REFRESH_MS).unref();
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     if (!req.url) {
@@ -2077,7 +2098,7 @@ const server = http.createServer(async (req, res) => {
 
   if (url.pathname === "/health" || url.pathname === "/api/mt4/health" || url.pathname === "/api/mt4/health/") {
     const headlessStatus = headlessTrader.getStatus();
-    const mt5Health = MT5_NATIVE_MODE ? await runMt5Adapter({ action: "health" }) : null;
+    const mt5Health = MT5_NATIVE_MODE ? getMt5HealthSnapshot() : null;
     sendJson(res, 200, {
       ok: true,
       service: "market-bridge",

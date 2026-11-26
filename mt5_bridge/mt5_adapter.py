@@ -169,11 +169,13 @@ def _initialize(mt5: Any) -> None:
         kwargs["login"] = int(login)
         kwargs["password"] = password
         kwargs["server"] = server
-    timeout = str(os.getenv("MT5_TIMEOUT_MS", "60000")).strip()
+    # The persistent serve mode passes a shorter init timeout so a down terminal
+    # fails before the Node per-call deadline instead of tripping a kill/respawn.
+    timeout = str(os.getenv("MT5_SERVE_INIT_TIMEOUT_MS") or os.getenv("MT5_TIMEOUT_MS") or "10000").strip()
     try:
         kwargs["timeout"] = int(timeout)
     except ValueError:
-        kwargs["timeout"] = 60000
+        kwargs["timeout"] = 10000
 
     initialized = mt5.initialize(path, **kwargs) if path else mt5.initialize(**kwargs)
     if not initialized:
@@ -658,7 +660,142 @@ def _load_mt5() -> Any:
     return mt5
 
 
+READ_ACTIONS = frozenset({"health", "candles", "account", "positions", "history", "ticks", "market", "symbols"})
+SERVE_INIT_BACKOFF_SEC = 3.0
+
+
+def _trading_enabled_from_env() -> bool:
+    return str(os.getenv("MT5_TRADING_ENABLED", "false")).strip().lower() in {"1", "true", "yes", "on"}
+
+
+class ServeSession:
+    """One long-lived MT5 connection for the persistent serve mode.
+
+    Initializes lazily, backs off after a failed initialize so a down terminal
+    fails fast, and re-initializes when the terminal IPC link is lost. Only read
+    actions are retried after a re-initialize; ``execute`` is never retried.
+    """
+
+    def __init__(self, mt5: Any, initializer: Any = None, clock: Any = time.monotonic, backoff_sec: float = SERVE_INIT_BACKOFF_SEC):
+        self.mt5 = mt5
+        self.initializer = initializer or _initialize
+        self.clock = clock
+        self.backoff_sec = backoff_sec
+        self.initialized = False
+        self.last_failure_at: Optional[float] = None
+        self.last_failure = ""
+
+    def ensure(self) -> None:
+        if self.initialized:
+            return
+        now = self.clock()
+        if self.last_failure_at is not None and now - self.last_failure_at < self.backoff_sec:
+            raise AdapterError(self.last_failure or "MT5 initialize failed")
+        try:
+            self.initializer(self.mt5)
+        except AdapterError as exc:
+            self.last_failure_at = now
+            self.last_failure = str(exc)
+            raise
+        self.initialized = True
+        self.last_failure_at = None
+        self.last_failure = ""
+
+    def reset(self) -> None:
+        self.initialized = False
+        try:
+            self.mt5.shutdown()
+        except Exception:
+            pass
+
+    def terminal_alive(self) -> bool:
+        try:
+            return self.mt5.terminal_info() is not None
+        except Exception:
+            return False
+
+    def handle(self, payload: Mapping[str, Any], trading_enabled: bool) -> Dict[str, Any]:
+        action = str(payload.get("action", "")).strip().lower()
+        self.ensure()
+        try:
+            return dispatch(payload, self.mt5, trading_enabled=trading_enabled)
+        except AdapterError:
+            if self.terminal_alive():
+                raise
+            # Terminal link lost: reconnect on this or the next request.
+            self.reset()
+            if action not in READ_ACTIONS:
+                raise
+            self.ensure()
+            return dispatch(payload, self.mt5, trading_enabled=trading_enabled)
+
+
+def serve(stdin: Any = None, stdout: Any = None, loader: Any = None, initializer: Any = None, trading_enabled: Optional[bool] = None) -> int:
+    """Persistent mode: one JSON request per stdin line, one JSON reply per stdout line.
+
+    Request:  {"id": <any>, "payload": {"action": ..., ...}}
+    Response: {"id": <same>, "response": {...same shape as one-shot mode...}}
+    """
+
+    if stdin is None:
+        stdin = sys.stdin
+        try:
+            stdin.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
+    if stdout is None:
+        stdout = sys.stdout
+        # Keep stray library prints off the protocol channel.
+        sys.stdout = sys.stderr
+    enabled = _trading_enabled_from_env() if trading_enabled is None else bool(trading_enabled)
+
+    def emit(message: Mapping[str, Any]) -> None:
+        stdout.write(json.dumps(_json_value(message), separators=(",", ":")) + "\n")
+        stdout.flush()
+
+    try:
+        mt5 = (loader or _load_mt5)()
+    except AdapterError as exc:
+        emit({"event": "fatal", "error": str(exc)})
+        return 1
+
+    session = ServeSession(mt5, initializer)
+    try:
+        session.ensure()
+    except Exception:
+        pass
+    emit({"event": "ready", "pid": os.getpid(), "initialized": session.initialized})
+
+    while True:
+        line = stdin.readline()
+        if not line:
+            break
+        line = line.strip()
+        if not line:
+            continue
+        request_id = None
+        try:
+            message = json.loads(line)
+            if not isinstance(message, Mapping):
+                raise AdapterError("request must be a JSON object")
+            request_id = message.get("id")
+            payload = message.get("payload")
+            if not isinstance(payload, Mapping):
+                raise AdapterError("payload must be a JSON object")
+            response = session.handle(payload, enabled)
+        except AdapterError as exc:
+            response = {"ok": False, "error": str(exc)}
+        except Exception as exc:  # pragma: no cover - process boundary guard
+            response = {"ok": False, "error": f"MT5 adapter error: {type(exc).__name__}: {exc}"}
+        emit({"id": request_id, "response": response})
+
+    session.reset()
+    return 0
+
+
 def main() -> int:
+    if "--serve" in sys.argv[1:]:
+        return serve()
     try:
         payload = json.load(sys.stdin)
         if not isinstance(payload, Mapping):

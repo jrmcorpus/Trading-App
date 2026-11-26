@@ -19,7 +19,7 @@
     "test:binance": "node --test binance_bridge/binance_client.test.mjs",
     "test:crypto": "node --experimental-strip-types src/utils/cryptoStrategy.test.mjs",
     "test:earn": "node --experimental-strip-types --test src/utils/simpleEarn.test.mjs",
-    "test:safety": "node --experimental-strip-types --no-warnings --test src/utils/tradingSafety.test.mjs shared/localGuard.test.mjs",
+    "test:safety": "node --experimental-strip-types --no-warnings --test src/utils/tradingSafety.test.mjs shared/localGuard.test.mjs .claude/skills/trade-review/scripts/skill-scripts.test.mjs",
     "test:js": "npm run test:binance && npm run test:crypto && npm run test:earn && npm run test:safety",
     "test": "npm run test:js && npm run test:mt5",
     "check": "npm run type-check && npm run lint && npm run test:js && npm run build"

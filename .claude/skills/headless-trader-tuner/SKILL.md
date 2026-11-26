@@ -1,6 +1,6 @@
 ---
 name: headless-trader-tuner
-description: Tune the headless trading behavior for this repo. Use when Codex needs to make GOLD or ETHUSD trade more or less aggressively, change confidence gates, remove or restore win-rate checks, switch market versus limit execution, change TP or SL behavior, or reconcile symbol profile settings with actual runtime execution.
+description: Tune the headless trading behavior for this repo. Use when you need to make GOLD or ETHUSD trade more or less aggressively, change confidence gates, remove or restore win-rate checks, switch market versus limit execution, change TP or SL behavior, or reconcile symbol profile settings with actual runtime execution.
 ---
 
 # Headless Trader Tuner

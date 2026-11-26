@@ -1,6 +1,6 @@
 ---
 name: trading-app-runtime-ops
-description: Operate and verify the local Trading-App runtime. Use when Codex needs to start or stop the app, confirm the frontend and MT4 bridge are healthy, check whether headless trading is running, inspect runtime drift after config changes, or validate that local changes are active in the live app instead of only on disk.
+description: Operate and verify the local Trading-App runtime. Use when you need to start or stop the app, confirm the frontend and MT4 bridge are healthy, check whether headless trading is running, inspect runtime drift after config changes, or validate that local changes are active in the live app instead of only on disk.
 ---
 
 # Trading App Runtime Ops
